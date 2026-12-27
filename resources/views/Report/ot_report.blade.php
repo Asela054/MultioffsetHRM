@@ -294,11 +294,10 @@
                                 }
                             },
                             {
-                                extend: 'pdfHtml5',
-                                text: 'Print',
-                                className: 'btn btn-default btn-sm',
-                                exportOptions: {
-                                    columns: 'th:not(:last-child)'
+                                text: '<i class="fas fa-file-pdf mr-2"></i> PDF',
+                                className: 'btn btn-danger btn-sm buttons-pdf',
+                                action: function (e, dt, node, config) {
+                                    generatePDF('Daily');
                                 }
                             }
                         ],
@@ -368,11 +367,10 @@
                                 }
                             },
                             {
-                                extend: 'pdfHtml5',
-                                text: 'Print',
-                                className: 'btn btn-default btn-sm',
-                                exportOptions: {
-                                    columns: 'th:not(:last-child)'
+                                text: '<i class="fas fa-file-pdf mr-2"></i> PDF',
+                                className: 'btn btn-danger btn-sm buttons-pdf',
+                                action: function (e, dt, node, config) {
+                                    generatePDF('Monthly');
                                 }
                             }
                         ],
@@ -527,6 +525,214 @@
             });
 
         });
+
+        function generatePDF(reportType) {
+            const { jsPDF } = window.jspdf;
+
+            // Get current filter values for PDF header
+            const fromDate = $('#from_date').val() || 'Not specified';
+            const toDate = $('#to_date').val() || 'Not specified';
+            const month = $('#month').val() || 'Not specified';
+            const department = $('#department option:selected').text().trim() || 'All';
+            const employee = $('#employee option:selected').text().trim() || 'All';
+            const location = $('#location option:selected').text().trim() || 'All';
+            const companyName = $('#company option:selected').text().trim() || '{{ session("company_name") }}' || 'Company Name';
+            const generatedBy = '{{ Auth::user()->name ?? "System User" }}';
+            const currentDate = new Date().toLocaleDateString();
+
+            const isDaily = reportType === 'Daily';
+            const tableSelector = isDaily ? '#ot_report_dt' : '#ot_report_monthly_dt';
+            const table = $(tableSelector).DataTable();
+            const tableData = table.rows({ filter: 'applied' }).data();
+
+            // Initialize PDF in portrait mode
+            const doc = new jsPDF('p', 'mm', 'a4');
+            const pageWidth = doc.internal.pageSize.getWidth();
+            const margin = 10;
+
+            // Add report title
+            doc.setFontSize(14);
+            doc.setFont('helvetica', 'bold');
+            doc.text('Overtime Report', pageWidth / 2, 18, { align: 'center' });
+
+            // Add filter information
+            doc.setFontSize(8);
+            doc.setFont('helvetica', 'normal');
+
+            let yPos = 26;
+            if (isDaily) {
+                doc.text(`Date Range: ${fromDate} to ${toDate}`, margin, yPos);
+            } else {
+                doc.text(`Month: ${month}`, margin, yPos);
+            }
+            doc.text(`Generated on: ${currentDate}`, pageWidth - margin, yPos, { align: 'right' });
+
+            if (department && department !== 'All') {
+                yPos += 5;
+                doc.text(`Department: ${department}`, margin, yPos);
+            }
+
+            if (employee && employee !== 'All') {
+                yPos += 5;
+                doc.text(`Employee: ${employee}`, margin, yPos);
+            }
+
+            if (location && location !== 'All') {
+                yPos += 5;
+                doc.text(`Location: ${location}`, margin, yPos);
+            }
+
+            // Add a line separator
+            yPos += 4;
+            doc.setLineWidth(0.3);
+            doc.line(margin, yPos, pageWidth - margin, yPos);
+            yPos += 4;
+
+            // Prepare table headers matching Reports.csv
+            const dateOrMonthHeader = isDaily ? 'Date' : 'Month';
+            const headers = [
+                [
+                    { content: 'Epf No', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+                    { content: 'Employee Name', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+                    { content: dateOrMonthHeader, rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+                    { content: 'No of OT Hours', colSpan: 2, styles: { halign: 'center', valign: 'middle' } }
+                ],
+                [
+                    { content: 'Normal', styles: { halign: 'center', valign: 'middle' } },
+                    { content: 'Holiday', styles: { halign: 'center', valign: 'middle' } }
+                ]
+            ];
+
+            // Check if there's data
+            if (!tableData || tableData.length === 0) {
+                doc.setFontSize(9);
+                doc.setTextColor(255, 0, 0);
+                doc.text('No data available for the selected filters', pageWidth / 2, yPos + 20, { align: 'center' });
+                doc.save(`Overtime_Report_${reportType}_No_Data.pdf`);
+                return;
+            }
+
+            const body = [];
+            let rowCount = 0;
+            let totalNormalHours = 0;
+            let totalHolidayHours = 0;
+
+            tableData.each(function(value) {
+                let dateOrMonth = '';
+                let normalHours = 0;
+                let holidayHours = 0;
+
+                if (isDaily) {
+                    dateOrMonth = value.date || '';
+                    if (dateOrMonth && dateOrMonth !== '0000-00-00') {
+                        const dateParts = dateOrMonth.split('-');
+                        if (dateParts.length === 3) {
+                            dateOrMonth = `${dateParts[2]}/${dateParts[1]}/${dateParts[0]}`;
+                        }
+                    }
+                    normalHours = parseFloat(value.hours) || 0;
+                    holidayHours = parseFloat(value.double_hours) || 0;
+                } else {
+                    dateOrMonth = value.month || month || '';
+                    normalHours = parseFloat(String(value.normal_rate_otwork_hrs || '0').replace(/,/g, '')) || 0;
+                    holidayHours = parseFloat(String(value.double_rate_otwork_hrs || '0').replace(/,/g, '')) || 0;
+                }
+
+                totalNormalHours += normalHours;
+                totalHolidayHours += holidayHours;
+
+                body.push([
+                    value.emp_id || '',
+                    value.emp_name_with_initial || '',
+                    dateOrMonth,
+                    normalHours.toFixed(2),
+                    holidayHours.toFixed(2)
+                ]);
+                rowCount++;
+            });
+
+            // Generate table using autoTable
+            doc.autoTable({
+                startY: yPos,
+                head: headers,
+                body: body,
+                theme: 'grid',
+                styles: {
+                    fontSize: 8,
+                    cellPadding: 2,
+                    overflow: 'linebreak',
+                    valign: 'middle'
+                },
+                headStyles: {
+                    fillColor: [41, 128, 185],
+                    textColor: 255,
+                    fontStyle: 'bold',
+                    halign: 'center',
+                    fontSize: 8,
+                    cellPadding: 2.5
+                },
+                columnStyles: {
+                    0: { cellWidth: 25, halign: 'center' },  // Epf No
+                    1: { cellWidth: 'auto', halign: 'left' }, // Employee Name
+                    2: { cellWidth: 30, halign: 'center' }, // Date / Month
+                    3: { cellWidth: 28, halign: 'right' },  // Normal OT Hours
+                    4: { cellWidth: 28, halign: 'right' }   // Holiday OT Hours
+                },
+                bodyStyles: {
+                    fontSize: 8
+                },
+                alternateRowStyles: {
+                    fillColor: [245, 245, 245]
+                },
+                margin: { top: 24, left: margin, right: margin },
+                pageBreak: 'auto',
+                tableWidth: 'auto',
+                showHead: 'everyPage',
+                willDrawPage: function(data) {
+                    doc.setFontSize(7);
+                    doc.setFont('helvetica', 'normal');
+                    doc.text(companyName, margin, 10);
+                    doc.text(`Page ${data.pageNumber}`, pageWidth - margin, 10, { align: 'right' });
+
+                    if (data.pageNumber > 1) {
+                        doc.setFontSize(9);
+                        doc.setFont('helvetica', 'bold');
+                        doc.text('Overtime Report (Continued)', pageWidth / 2, 18, { align: 'center' });
+                    }
+                }
+            });
+
+            // Add summary and footer on last page
+            const totalPages = doc.internal.getNumberOfPages();
+            if (totalPages > 0) {
+                doc.setPage(totalPages);
+                const finalY = doc.lastAutoTable ? doc.lastAutoTable.finalY + 10 : 150;
+
+                if (finalY < doc.internal.pageSize.getHeight() - 35 && rowCount > 0) {
+                    doc.setFontSize(8);
+                    doc.setFont('helvetica', 'bold');
+                    doc.text('Report Summary:', margin, finalY);
+
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(7.5);
+                    doc.text(`Total Records: ${rowCount}`, margin, finalY + 6);
+                    doc.text(`Total Normal OT Hours: ${totalNormalHours.toFixed(2)}`, margin, finalY + 11);
+                    doc.text(`Total Holiday OT Hours: ${totalHolidayHours.toFixed(2)}`, margin, finalY + 16);
+                }
+
+                doc.setFontSize(6.5);
+                const footerY = doc.internal.pageSize.getHeight() - 10;
+                if (footerY > 20) {
+                    doc.text(`Generated by: ${generatedBy}`, margin, footerY);
+                    doc.text(`Date: ${currentDate}`, pageWidth / 2, footerY, { align: 'center' });
+                    doc.text(companyName, pageWidth - margin, footerY, { align: 'right' });
+                }
+            }
+
+            // Save the PDF
+            const fileName = `Overtime_Report_${reportType}_${currentDate.replace(/[^0-9]/g, '')}.pdf`;
+            doc.save(fileName);
+        }
     </script>
 
 @endsection
