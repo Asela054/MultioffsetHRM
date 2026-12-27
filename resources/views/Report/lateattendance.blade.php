@@ -214,11 +214,10 @@ $(document).ready(function () {
                     }
                 },
                 {
-                    extend: 'pdfHtml5',
-                    text: 'Print',
-                    className: 'btn btn-default btn-sm',
-                    exportOptions: {
-                        columns: 'th:not(:last-child)'
+                    text: '<i class="fas fa-file-pdf mr-2"></i> PDF',
+                    className: 'btn btn-danger btn-sm buttons-pdf',
+                    action: function (e, dt, node, config) {
+                        generatePDF();
                     }
                 }
             ],
@@ -578,6 +577,177 @@ $(document).on('click', '.view_button', function () {
         }
     })
 });
+
+function generatePDF() {
+    const { jsPDF } = window.jspdf;
+
+    // Get current filter values for PDF header
+    const department = $('#department option:selected').text().trim() || 'All';
+    const companyName = $('#company option:selected').text().trim() || '{{ session("company_name") }}' || 'Company Name';
+    const generatedBy = '{{ Auth::user()->name ?? "System User" }}';
+    const currentDate = new Date().toLocaleDateString();
+
+    // Get DataTable instance
+    const table = $('#attendtable').DataTable();
+    const tableData = table.rows({ filter: 'applied' }).data();
+
+    // Initialize PDF in portrait mode
+    const doc = new jsPDF('p', 'mm', 'a4');
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const margin = 10;
+
+    // Add report title
+    doc.setFontSize(14);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Lateness Analysis Report', pageWidth / 2, 18, { align: 'center' });
+
+    // Add filter information
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'normal');
+
+    let yPos = 26;
+    doc.text(`Department: ${department}`, margin, yPos);
+    doc.text(`Generated on: ${currentDate}`, pageWidth - margin, yPos, { align: 'right' });
+
+    // Add a line separator
+    yPos += 4;
+    doc.setLineWidth(0.3);
+    doc.line(margin, yPos, pageWidth - margin, yPos);
+    yPos += 4;
+
+    // Prepare table headers matching Reports.csv
+    const headers = [[
+        'EPF No',
+        'Employee Name',
+        'Date',
+        'Shift (Weekday/Weekend)',
+        'Late Arrival (Time)'
+    ]];
+
+    // Check if there's data
+    if (!tableData || tableData.length === 0) {
+        doc.setFontSize(9);
+        doc.setTextColor(255, 0, 0);
+        doc.text('No data available for the selected filters', pageWidth / 2, yPos + 20, { align: 'center' });
+        doc.save('Lateness_Analysis_Report_No_Data.pdf');
+        return;
+    }
+
+    const body = [];
+    let rowCount = 0;
+
+    tableData.each(function(value) {
+        const rawDate = (value.attendances || value.date || '').toString().trim();
+        let formattedDate = rawDate;
+        let shiftType = '';
+
+        if (rawDate && rawDate !== '0000-00-00') {
+            const datePart = rawDate.substring(0, 10);
+            const parts = datePart.split('-');
+            if (parts.length === 3) {
+                const year = parseInt(parts[0], 10);
+                const month = parseInt(parts[1], 10);
+                const day = parseInt(parts[2], 10);
+                if (!isNaN(year) && !isNaN(month) && !isNaN(day)) {
+                    formattedDate = `${parts[2]}/${parts[1]}/${parts[0]}`;
+                    const dateObj = new Date(year, month - 1, day);
+                    const dayOfWeek = dateObj.getDay();
+                    shiftType = (dayOfWeek === 0 || dayOfWeek === 6) ? 'Weekend' : 'Weekday';
+                }
+            }
+        }
+
+        body.push([
+            value.uid || '',
+            value.emp_name_with_initial || '',
+            formattedDate,
+            shiftType,
+            value.date_diff || ''
+        ]);
+        rowCount++;
+    });
+
+    // Generate table using autoTable
+    doc.autoTable({
+        startY: yPos,
+        head: headers,
+        body: body,
+        theme: 'grid',
+        styles: {
+            fontSize: 8,
+            cellPadding: 2,
+            overflow: 'linebreak',
+            valign: 'middle'
+        },
+        headStyles: {
+            fillColor: [41, 128, 185],
+            textColor: 255,
+            fontStyle: 'bold',
+            halign: 'center',
+            fontSize: 8,
+            cellPadding: 2.5
+        },
+        columnStyles: {
+            0: { cellWidth: 25, halign: 'center' },  // EPF No
+            1: { cellWidth: 'auto', halign: 'left' }, // Employee Name
+            2: { cellWidth: 28, halign: 'center' }, // Date
+            3: { cellWidth: 42, halign: 'center' }, // Shift (Weekday/Weekend)
+            4: { cellWidth: 38, halign: 'center' }  // Late Arrival (Time)
+        },
+        bodyStyles: {
+            fontSize: 8
+        },
+        alternateRowStyles: {
+            fillColor: [245, 245, 245]
+        },
+        margin: { top: 24, left: margin, right: margin },
+        pageBreak: 'auto',
+        tableWidth: 'auto',
+        showHead: 'everyPage',
+        willDrawPage: function(data) {
+            doc.setFontSize(7);
+            doc.setFont('helvetica', 'normal');
+            doc.text(companyName, margin, 10);
+            doc.text(`Page ${data.pageNumber}`, pageWidth - margin, 10, { align: 'right' });
+
+            if (data.pageNumber > 1) {
+                doc.setFontSize(9);
+                doc.setFont('helvetica', 'bold');
+                doc.text('Lateness Analysis Report (Continued)', pageWidth / 2, 18, { align: 'center' });
+            }
+        }
+    });
+
+    // Add summary and footer on last page
+    const totalPages = doc.internal.getNumberOfPages();
+    if (totalPages > 0) {
+        doc.setPage(totalPages);
+        const finalY = doc.lastAutoTable ? doc.lastAutoTable.finalY + 10 : 150;
+
+        if (finalY < doc.internal.pageSize.getHeight() - 30 && rowCount > 0) {
+            doc.setFontSize(8);
+            doc.setFont('helvetica', 'bold');
+            doc.text('Report Summary:', margin, finalY);
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.text(`Total Records: ${rowCount}`, margin, finalY + 6);
+        }
+
+        doc.setFontSize(6.5);
+        const footerY = doc.internal.pageSize.getHeight() - 10;
+        if (footerY > 20) {
+            doc.text(`Generated by: ${generatedBy}`, margin, footerY);
+            doc.text(`Date: ${currentDate}`, pageWidth / 2, footerY, { align: 'center' });
+            doc.text(companyName, pageWidth - margin, footerY, { align: 'right' });
+        }
+    }
+
+    // Save the PDF
+    const safeDept = department.replace(/[^a-zA-Z0-9]/g, '_') || 'All';
+    const fileName = `Lateness_Analysis_Report_${safeDept}_${currentDate.replace(/[^0-9]/g, '')}.pdf`;
+    doc.save(fileName);
+}
 </script>
 
 @endsection
