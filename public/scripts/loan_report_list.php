@@ -22,8 +22,11 @@ $columns = array(
     array('db' => '`u`.`calling_name`', 'dt' => 'calling_name', 'field' => 'calling_name'),
     array('db' => '`u`.`dept_name`', 'dt' => 'dept_name', 'field' => 'dept_name'),
     array('db' => '`u`.`loan_description`', 'dt' => 'loan_description', 'field' => 'loan_description'),
+    array('db' => '`u`.`loan_date`', 'dt' => 'loan_date', 'field' => 'loan_date'),
     array('db' => '`u`.`loan_amount`', 'dt' => 'loan_amount', 'field' => 'loan_amount'),
     array('db' => '`u`.`installment_value`', 'dt' => 'installment', 'field' => 'installment_value'),
+    array('db' => '`u`.`last_settlement_date`', 'dt' => 'last_settlement_date', 'field' => 'last_settlement_date'),
+    array('db' => '`u`.`last_settlement_amount`', 'dt' => 'last_settlement_amount', 'field' => 'last_settlement_amount'),
     array('db' => '`u`.`loan_paid`', 'dt' => 'paid_amount', 'field' => 'loan_paid'),
     array('db' => '`u`.`balance`', 'dt' => 'balance', 'field' => 'balance'),
     array('db' => '`u`.`emp_id`', 'dt' => 'employee_display', 'field' => 'emp_id', 
@@ -54,9 +57,12 @@ $sql = "SELECT
     `employees`.`calling_name`,
     `departments`.`name` AS `dept_name`,
     `employee_loans`.`loan_name` AS `loan_description`,
+    `employee_loans`.`loan_date`,
     `employee_loans`.`loan_amount`,
     `employee_loans`.`installment_value`,
     `employee_loans`.`loan_freeze`,
+    IFNULL(`last_inst`.`last_settlement_date`, '') AS `last_settlement_date`,
+    IFNULL(`last_inst`.`last_settlement_amount`, 0) AS `last_settlement_amount`,
     IFNULL(`drv_prog`.`loan_paid`, 0) AS `loan_paid`,
     (`employee_loans`.`loan_amount` - IFNULL(`drv_prog`.`loan_paid`, 0)) AS `balance`
 FROM `employee_loans`
@@ -75,6 +81,19 @@ LEFT JOIN (
     WHERE `installment_cancel` = 0 
     GROUP BY `employee_loan_id`
 ) AS `drv_prog` ON `employee_loans`.`id` = `drv_prog`.`employee_loan_id`
+LEFT JOIN (
+    SELECT 
+        `eli1`.`employee_loan_id`,
+        `eli1`.`installment_value` AS `last_settlement_amount`,
+        DATE_FORMAT(IF(`eli1`.`updated_at` IS NULL OR `eli1`.`updated_at` = '', `eli1`.`created_at`, `eli1`.`updated_at`), '%Y-%m-%d') AS `last_settlement_date`
+    FROM `employee_loan_installments` AS `eli1`
+    INNER JOIN (
+        SELECT `employee_loan_id`, MAX(`id`) AS `max_id`
+        FROM `employee_loan_installments`
+        WHERE `installment_cancel` = 0
+        GROUP BY `employee_loan_id`
+    ) AS `eli2` ON `eli1`.`id` = `eli2`.`max_id`
+) AS `last_inst` ON `employee_loans`.`id` = `last_inst`.`employee_loan_id`
 LEFT JOIN (
     SELECT `id`, `employee_loan_id`, `emp_payslip_no`, `installment_cancel` 
     FROM `employee_loan_installments`
